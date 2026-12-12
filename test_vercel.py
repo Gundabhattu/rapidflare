@@ -1,0 +1,50 @@
+import json
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+
+class TestStaticDeployment(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.public = ROOT / "public"
+        cls.catalog = json.loads((cls.public / "catalog.json").read_text(encoding="utf-8"))
+        cls.config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
+        cls.script = (cls.public / "app.js").read_text(encoding="utf-8")
+
+    def test_static_site_assets_exist(self):
+        for name in ("index.html", "app.js", "style.css", "catalog.json"):
+            self.assertTrue((self.public / name).is_file(), name)
+
+    def test_vercel_serves_only_static_output(self):
+        self.assertIsNone(self.config["framework"])
+        self.assertEqual(self.config["outputDirectory"], "public")
+
+    def test_static_catalog_has_expected_records(self):
+        self.assertEqual(
+            self.catalog["stats"],
+            {"products": 20, "sources": 548, "rows": 466, "fields": 89},
+        )
+        self.assertNotIn("ai_available", self.catalog)
+
+    def test_every_static_catalog_value_has_evidence(self):
+        catalog_values = {
+            (product["Product"], field): value
+            for product in self.catalog["products"]
+            for field, value in product.items()
+            if value is not None and value != ""
+        }
+        source_values = {
+            (source["Product"], source["Field"]): source["Value"]
+            for source in self.catalog["sources"]
+        }
+        self.assertEqual(catalog_values, source_values)
+
+    def test_static_frontend_does_not_depend_on_python_api(self):
+        self.assertIn("fetch('/catalog.json')", self.script)
+        self.assertNotIn("fetch('/api/", self.script)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+~$*
+/.rapidflare-audit/
+.venv/
+.env
+*.zip
+catalog_new.xlsx
+catalog_run.xlsx
+/catalogg.xlsx
+
+# Keep the supplied source PDFs out of Git
+*_datasheet.pdf
+datasheets/
