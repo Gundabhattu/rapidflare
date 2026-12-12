@@ -25,13 +25,12 @@ const overview = [
     TMIN, TMAX, 'Operating Temp Condition', LIFE
 ];
 const QUESTIONS = [
-    'What memory and AI performance does Jetson Orin NX 16GB offer in base and Super modes?',
-    'Compare Jetson AGX Orin 32GB and 64GB for an AI design.',
-    'Which Jetson system-on-modules have at least 16 GB RAM and a listed base power envelope maximum of 30 W or less?',
-    'We need a fanless railway edge computer with four GMSL cameras, two PoE ports and operation from -20 to 60°C. What fits?',
-    'Can you guarantee delivery of 500 EAC-2100 units next month?'
+    'What memory and AI performance does the Jetson Orin NX 16GB offer in Base and Super modes?',
+    'Compare Jetson AGX Orin 32GB and Jetson AGX Orin 64GB in terms of AI performance, memory capacity, memory bandwidth and power consumption.',
+    'Which Jetson modules offer at least 100 TOPS of AI performance and at least 16GB of RAM?',
+    'I am building an industrial edge AI vision system that requires fanless operation, at least 16GB of RAM and reliable operation in an industrial environment. Which products would you recommend and why?',
+    'What is the current purchase price and delivery lead time of the Jetson AGX Thor T5000 in India?'
 ];
-const numberWords = {one: 1, two: 2, three: 3, four: 4, five: 5, six: 6};
 let data;
 const productsByName = new Map();
 let lookup = new Map();
@@ -58,6 +57,7 @@ function cell(value, evidence, refs, prefix) {
         const link = E('a', 'source', `PDF · p. ${evidence.Page}`);
         link.href = `#${prefix}-${evidence.id}`;
         link.addEventListener('click', event => {
+            event.preventEvent?.();
             event.preventDefault();
             const target = $(`${prefix}-${evidence.id}`);
             if (target) {
@@ -92,14 +92,14 @@ function renderEvidence(refs, prefix) {
 function renderResult(result, host) {
     const prefix = `r${++serial}`;
     const refs = new Map();
-    host.append(E('div', 'answerlabel', `${result.mode || 'Offline catalog'} · Source-backed results`));
+    host.append(E('div', 'answerlabel', `${result.mode || 'Python catalog assistant'} · Source-backed results`));
     host.append(E('p', '', result.message));
-    if (result.notes.length) {
+    if (result.notes && result.notes.length) {
         const notes = E('ul', 'notes');
         for (const note of result.notes) notes.append(E('li', '', note));
         host.append(notes);
     }
-    if (result.rows.length) {
+    if (result.rows && result.rows.length) {
         const table = E('table');
         const head = E('thead');
         const header = E('tr');
@@ -110,14 +110,15 @@ function renderResult(result, host) {
                 header.append(E('th', '', row.product));
                 if (row.identity) refs.set(row.identity.id, row.identity);
             }
-            result.fields.forEach((field, index) => {
+            for (const field of result.fields) {
                 const tr = E('tr');
                 tr.append(E('td', '', field));
                 for (const row of result.rows) {
-                    tr.append(cell(row.cells[index].value, row.cells[index].source, refs, prefix));
+                    const position = result.fields.indexOf(field);
+                    tr.append(cell(row.cells[position].value, row.cells[position].source, refs, prefix));
                 }
                 body.append(tr);
-            });
+            }
         } else {
             header.append(E('th', '', 'Product'));
             for (const field of result.fields) header.append(E('th', '', field));
@@ -137,204 +138,7 @@ function renderResult(result, host) {
     host.append(renderEvidence(refs, prefix));
 }
 
-function resultFor(names, fields, message, notes = []) {
-    fields = [...new Set(fields)];
-    return {
-        message,
-        fields,
-        rows: names.map(name => {
-            const product = productsByName.get(name);
-            return {
-                product: name,
-                identity: source(name, 'Product'),
-                cells: fields.map(field => ({
-                    value: product[field] ?? null,
-                    source: source(name, field)
-                }))
-            };
-        }),
-        notes
-    };
-}
-
-const lookupKeywords = [
-    [/\b(memory|ram|lpddr\w*)\b/, [RAM, 'Memory Type']],
-    [/\b(memory bandwidth|bandwidth)\b/, ['Memory Bandwidth (GB/s)']],
-    [/\b(performance|tops|inference|compute throughput)\b/, [TOPS, SUPER]],
-    [/\b(fp4|tflops)\b/, ['Max FP4 AI Performance (TFLOPS) [TFLOPS]']],
-    [/\b(power|watts?|base|super)\b/, ['Power Envelope min (W)', POWER, 'Power Envelope, Super mode min (W)', SP_MAX]],
-    [/\b(storage|ssd|emmc|nvme)\b/, ['Onboard Storage [GB]', 'Onboard Storage', 'Storage']],
-    [/\b(temperature|thermal|operating temp)\b/, [TMIN, TMAX, 'Operating Temp Condition']],
-    [/\b(voltage|input power|power input)\b/, ['Power Input min (V)', 'Power Input max (V)']],
-    [/\b(camera\w*|gmsl)\b/, ['GMSL Camera Inputs', 'Camera Interfaces']],
-    [/\bpoe\b/, ['PoE Port Count', 'PoE', 'PoE Total Power Budget (W) [W]']],
-    [/\b(certif\w*|compliance)\b/, ['Certifications']],
-    [/\b(lifecycle|eol|end of life|discontinued)\b/, [LIFE]],
-    [/\b(cooling|fanless)\b/, ['Cooling']]
-];
-
-const summaryFields = [
-    [RAM, ' GB RAM'], [TOPS, ' base TOPS'], [SUPER, ' Super TOPS'],
-    [POWER, ' W base power max'], [SP_MAX, ' W Super power max'],
-    ['Cooling', ' cooling'], ['GMSL Camera Inputs', ' GMSL inputs'], ['PoE Port Count', ' PoE ports']
-];
-
-function summarizeProducts(names, fields) {
-    return names.slice(0, 5).map(name => {
-        const product = productsByName.get(name);
-        const facts = summaryFields
-            .filter(([field]) => fields.includes(field) && known(product[field]))
-            .map(([field, label]) => field === RAM && fields.includes('Memory Type') && known(product['Memory Type'])
-                ? `${product[field]} GB ${product['Memory Type']} RAM` : `${product[field]}${label}`);
-        if (fields.includes(TMIN) && fields.includes(TMAX) && known(product[TMIN]) && known(product[TMAX])) {
-            const condition = product['Operating Temp Condition'];
-            const qualifier = known(condition) ? ` (${condition})` : '';
-            facts.push(`${product[TMIN]} to ${product[TMAX]} °C operating range${qualifier}`);
-        }
-        return facts.length ? `${name} — ${facts.join(', ')}.` : '';
-    }).filter(Boolean);
-}
-
-function answerQuestion(question) {
-    let text = question.toLowerCase().replace(/[–−]/g, '-').replace(/≥/g, '>=').replace(/≤/g, '<=');
-    text = text.replace(/\b(one|two|three|four|five|six)\b/g, word => numberWords[word]);
-
-    if (/\b(deliver\w*|ship\w*|in stock|inventory|availability|lead[ -]times?|pricing|prices?|quote|cost|purchase)\b/.test(text)) {
-        return resultFor([], [], 'No delivery guarantee can be made from the catalog. Contact Sales to confirm stock, lead time, and pricing for your order.');
-    }
-
-    const normalize = value => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ')
-        .replace(/(\d)\s+gb\b/g, '$1gb').trim();
-    const normalizedQuestion = normalize(text);
-    let names = data.products
-        .map(product => product.Product)
-        .filter(name => {
-            const fullName = normalize(name);
-            const alias = fullName.replace(/^jetson /, '');
-            return ` ${normalizedQuestion} `.includes(` ${fullName} `) ||
-                (alias !== fullName && ` ${normalizedQuestion} `.includes(` ${alias} `));
-        });
-
-    if (normalizedQuestion.includes('agx orin')) {
-        for (const capacity of ['32gb', '64gb']) {
-            if (normalizedQuestion.replace(/\s/g, '').includes(capacity)) {
-                const name = data.products.find(product => normalize(product.Product).includes(`agx orin ${capacity}`))?.Product;
-                if (name && !names.includes(name)) names.push(name);
-            }
-        }
-    }
-
-    const comparing = /\b(compare|comparison|versus|vs)\b/.test(text);
-    if (comparing) {
-        if (names.length < 2) return resultFor([], [], 'Specify two or more product names to compare.');
-        const requested = lookupKeywords.flatMap(([pattern, fields]) => pattern.test(text) ? fields : []);
-        const comparedFields = (requested.length ? requested : overview).filter(field =>
-            names.some(name => known(productsByName.get(name)[field])));
-        return resultFor(names, comparedFields, 'Here’s how the products compare.', summarizeProducts(names, comparedFields));
-    }
-
-    const filters = [];
-    const fields = [];
-    const addFilter = (field, predicate) => {
-        filters.push(predicate);
-        fields.push(field);
-    };
-
-    if (/\b(system[\s-]*on[\s-]*modules?|soms?)\b/.test(text)) {
-        addFilter(DEVICE, product => product[DEVICE] === 'System-on-Module');
-    }
-    if (text.includes('jetson') && names.length === 0) {
-        addFilter(PLATFORM, product => product[PLATFORM] === 'NVIDIA Jetson');
-    }
-    if (text.includes('igx') && names.length === 0) {
-        addFilter(PLATFORM, product => product[PLATFORM] === 'NVIDIA IGX');
-    }
-    if (text.includes('fanless')) {
-        addFilter('Cooling', product => String(product.Cooling || '').toLowerCase().includes('fanless'));
-    }
-    if (text.includes('railway') || text.includes('railroad')) {
-        addFilter('Application Domains', product => String(product['Application Domains'] || '').toLowerCase().includes('railway'));
-        fields.push('Certifications', 'Manufacturer');
-    }
-    if (/\b(eol|end of life|discontinued)\b/.test(text)) {
-        addFilter(LIFE, product => product[LIFE] === 'EOL');
-    }
-
-    const ramMatch = text.match(/(?:at least|min(?:imum)?(?: of)?|no less than|>=)\s*(\d+(?:\.\d+)?)\s*gb|(\d+(?:\.\d+)?)\s*gb\s*(?:of ram\s*)?(?:or more|and up|minimum)/);
-    if (ramMatch) {
-        const minimum = Number(ramMatch[1] || ramMatch[2]);
-        addFilter(RAM, product => typeof product[RAM] === 'number' && product[RAM] >= minimum);
-    }
-
-    const powerMatch = text.match(/(?:at most|max(?:imum)?(?: of)?|up to|no more than|not more than|<=)\s*(\d+(?:\.\d+)?)\s*w(?:atts?)?\b|(\d+(?:\.\d+)?)\s*w(?:atts?)?\s*(?:or less|and below)/);
-    if (powerMatch) {
-        const maximum = Number(powerMatch[1] || powerMatch[2]);
-        addFilter(POWER, product => typeof product[POWER] === 'number' && product[POWER] <= maximum);
-        fields.push(SP_MAX, TOPS);
-    }
-
-    for (const [pattern, field] of [[/(\d+)\s*gmsl/, 'GMSL Camera Inputs'], [/(\d+)\s*poe/, 'PoE Port Count']]) {
-        const match = text.match(pattern);
-        if (match) {
-            const minimum = Number(match[1]);
-            addFilter(field, product => typeof product[field] === 'number' && product[field] >= minimum);
-        }
-    }
-
-    if (!names.length && /\bpoe\b/.test(text) && !fields.includes('PoE Port Count')) {
-        addFilter('PoE', product => product.PoE === 'Yes');
-    }
-
-    const temperature = text.match(/(-?\d+)\s*(?:°\s*c)?\s*(?:to|through)\s*(-?\d+)\s*°?\s*c\b/);
-    if (temperature) {
-        const minimum = Number(temperature[1]);
-        const maximum = Number(temperature[2]);
-        addFilter(TMIN, product => typeof product[TMIN] === 'number' && product[TMIN] <= minimum);
-        addFilter(TMAX, product => typeof product[TMAX] === 'number' && product[TMAX] >= maximum);
-        fields.push('Operating Temp Condition');
-    }
-
-    for (const [pattern, requestedFields] of lookupKeywords) {
-        if (pattern.test(text)) fields.push(...requestedFields.filter(field => data.fields.includes(field)));
-    }
-
-    if (filters.length) {
-        const matches = data.products
-            .filter(product => names.length === 0 || names.includes(product.Product))
-            .filter(product => filters.every(filter => filter(product)))
-            .map(product => product.Product);
-        const selected = [...new Set([...fields, LIFE])].filter(field =>
-            matches.some(name => known(productsByName.get(name)[field])));
-        const notes = summarizeProducts(matches, selected);
-        if (powerMatch && selected.includes(SP_MAX)) notes.push('The power limit applies to base mode. Check Super-mode power separately.');
-        const message = matches.length === 1 ? `${matches[0]} matches the documented requirements.` :
-            matches.length ? `${matches.length} products match the documented requirements.` : 'No catalog product meets all the recognized requirements.';
-        return resultFor(matches, selected, message, notes);
-    }
-
-    if (/\b(all products|list products)\b/.test(text)) {
-        return resultFor(data.products.map(product => product.Product), [DEVICE, PLATFORM, RAM, LIFE], 'All catalog products.');
-    }
-
-    if (names.length && fields.length) {
-        const documented = fields.filter(field => names.some(name => known(productsByName.get(name)[field])));
-        const notes = summarizeProducts(names, documented);
-        return resultFor(names, documented.length ? documented : fields,
-            documented.length ? 'Here are the requested catalog specifications.' : 'The catalog has no values for the requested specifications.', notes);
-    }
-
-    if (names.length) {
-        const product = productsByName.get(names[0]);
-        const productFields = data.fields.filter(field => field !== 'Product' && known(product[field]));
-        return resultFor([names[0]], productFields, 'Product specification sheet. Unrecognized requests are not inferred.', [
-            'See the listed fields and evidence; contact Applications Engineering for unlisted specifications.'
-        ]);
-    }
-
-    return resultFor([], [], 'I could not map that question to a supported offline catalog query. Try an exact product name, comparison, numeric filter, EOL, or use Catalog Explorer.');
-}
-
-function ask(question) {
+async function ask(question) {
     if (!data || busy || !question.trim()) return;
     busy = true;
     $('send').disabled = true;
@@ -346,9 +150,18 @@ function ask(question) {
     $('messages').append(answer);
     answer.scrollIntoView({block: 'end'});
     try {
-        renderResult(answerQuestion(question), answer);
+        const response = await fetch('/api/ask', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({question})
+        });
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({error: 'Unable to query the catalog assistant.'}));
+            throw new Error(error.error || 'Unable to query the catalog assistant.');
+        }
+        renderResult(await response.json(), answer);
     } catch (error) {
-        answer.replaceChildren(E('p', 'error', error.message || 'Unable to query the local catalog.'));
+        answer.replaceChildren(E('p', 'error', error.message || 'Unable to query the catalog assistant.'));
     } finally {
         busy = false;
         $('send').disabled = false;

@@ -7,17 +7,51 @@ from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parent
 RAM='Memory [GB]'; TOPS='Max AI Performance (TOPS) [TOPS]'; SUPER='Max AI Performance, Super mode (TOPS) [TOPS]'; POWER='Power Envelope max (W)'; P_MIN='Power Envelope min (W)'; SP_MAX='Power Envelope, Super mode max (W)'; SP_MIN='Power Envelope, Super mode min (W)'; TMIN='Min Operating Temp (device) [°C]'; TMAX='Max Operating Temp (device) [°C]'; LIFE='Lifecycle Status'; DEVICE='Device Type'; PLATFORM='Compute Platforms'; FP4='Max FP4 AI Performance (TFLOPS) [TFLOPS]'
+SYSTEM_POWER='Max Power Consumption [W]'
+POWER_WITHOUT_DGPU='Maximum System Power without dGPU [W]'
+BASE_POWER_FIELDS={P_MIN,POWER}
+SUPER_POWER_FIELDS={SP_MIN,SP_MAX}
+LIMIT_CLAUSE=re.compile(r'[;?!]|,\s+|\b(?:and|or)\b(?!\s+(?:less|more|lower|higher|equal|above|below|up)\b)')
+NUMBER_UNIT=re.compile(r'(?<![\w.])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(gb|tflops|tops|kw|w(?:atts?)?|v(?:olts?)?)\b')
+POWER_RANGE=re.compile(r'\b(?:between|from)\s+(\d+(?:\.\d+)?)\s*(kw|w(?:atts?)?)?\s+(?:and|to|through)\s+(\d+(?:\.\d+)?)\s*(kw|w(?:atts?)?)\b')
+CURRENT_REQUIREMENT=re.compile(r'\b\d+(?:\.\d+)?\s*(?:ma|a|amps?|amperes?)\b')
+GPU_CONFIGURATION=re.compile(r'\b(?:dgpu|discrete gpu)\b')
+POWER_CONFIGURATION_UNKNOWN='The supplied catalog does not establish that power measurement for the requested GPU configuration and scope.'
+POWER_RANGE_CLARIFICATION='Specify whether the wattage range applies to the minimum or maximum module power envelope.'
+POWER_CLARIFICATION='Do you mean a module base power envelope, Super-mode power envelope, or maximum system power consumption? Specify any operating condition.'
 OVERVIEW=[RAM,'Memory Type',TOPS,SUPER,FP4,P_MIN,POWER,SP_MIN,SP_MAX,'Max Power Consumption [W]','Memory Bandwidth (GB/s)',LIFE]
 RAIL=['Manufacturer','Application Domains','Cooling','GMSL Camera Inputs','PoE Port Count',TMIN,TMAX,'Operating Temp Condition','Power Input min (V)','Power Input max (V)','Certifications',LIFE]
 QUESTIONS=[
-'What memory and AI performance does Jetson Orin NX 16GB offer in base and Super modes?',
-'Compare Jetson AGX Orin 32GB and 64GB for an AI design.',
-'Which Jetson system-on-modules have at least 16 GB RAM and a listed base power envelope maximum of 30 W or less?',
-'We need a fanless railway edge computer with four GMSL cameras, two PoE ports and operation from -20 to 60°C. What fits?',
-'Can you guarantee delivery of 500 EAC-2100 units next month?']
+    "What memory and AI performance does the Jetson Orin NX 16GB offer in Base and Super modes?",
+    "Compare Jetson AGX Orin 32GB and Jetson AGX Orin 64GB in terms of AI performance, memory capacity, memory bandwidth and power consumption.",
+    "Which Jetson modules offer at least 100 TOPS of AI performance and at least 16GB of RAM?",
+    "I am building an industrial edge AI vision system that requires fanless operation, at least 16GB of RAM and reliable operation in an industrial environment. Which products would you recommend and why?",
+    "What is the current purchase price and delivery lead time of the Jetson AGX Thor T5000 in India?"
+]
 
 def norm(s): return re.sub(r'[^a-z0-9]+',' ',str(s).lower()).strip()
 def number(v): return isinstance(v,(float,int)) and not isinstance(v,bool)
+
+def operating_modes(text):
+    return {('super' if word=='super' else 'base') for word in re.findall(r'\b(base|standard|super)\b',text)}
+
+def power_limit_field(clause):
+    modes=operating_modes(clause)
+    if re.search(r'\b(?:input voltage|power input|input power|poe|adapter|supply)\b',clause): return None
+    module=bool(re.search(r"\bmodules?(?:'s)?\s+(?:(?:maximum|minimum|max|min|peak)\s+)?(?:power|draws?|consum\w*|envelope)\b|\bpower envelope\b",clause))
+    system=bool(re.search(r"\b(?:systems?|system-level)(?:'s)?\s+(?:(?:maximum|minimum|max|min|total)\s+)?(?:power|draws?|consum\w*)\b",clause))
+    lower=bool(re.search(r'\b(?:min(?:imum)?|lower (?:endpoint|bound))\s+(?:(?:base|standard|super)(?:[- ]mode)?\s+)?(?:(?:module|system)\s+)?(?:power|envelope)\b|\b(?:power|envelope)\s+(?:min(?:imum)?|lower (?:endpoint|bound))\b',clause))
+    if module and system: return None
+    if re.search(r'\b(?:without|no)\s+(?:a\s+)?(?:dgpu|discrete gpu)\b',clause):
+        return POWER_WITHOUT_DGPU if not (modes or module or lower) else None
+    if re.search(r'\b(?:with|including)\s+(?:a\s+)?(?:dgpu|discrete gpu)\b',clause): return None
+    if system or (not module and re.search(r'\b(?:power consumption|power draw|consumes?)\b',clause)):
+        return SYSTEM_POWER if not (modes or lower) else None
+    if len(modes)>1: return None
+    if modes=={'super'}: return SP_MIN if lower else SP_MAX
+    if modes=={'base'} or module: return P_MIN if lower else POWER
+    return None
+
 class Catalog:
     def __init__(self,path):
         w=load_workbook(path,data_only=True,read_only=True)
@@ -48,9 +82,10 @@ class Catalog:
             for m in re.finditer(r'(?<!\w)'+re.escape(norm(name))+r'(?!\w)',nq):
                 if not any(m.start()<b and m.end()>a for a,b in occupied): matched.append(name); occupied.append((m.start(),m.end())); break
         # Common comparison shorthand: "AGX Orin 32GB and 64GB"
-        if 'agx orin' in nq:
-            for n in ('Jetson AGX Orin 32GB','Jetson AGX Orin 64GB'):
-                if norm(n).split()[-1] in nq.split() and n not in matched and n in self.by_name: matched.append(n)
+        shorthand=re.search(r'\bagx orin (?:32gb|64gb) (?:and|vs|versus|or) (32gb|64gb)\b',nq)
+        if shorthand:
+            name=f'Jetson AGX Orin {shorthand[1].upper()}'
+            if name not in matched and name in self.by_name: matched.append(name)
         if not matched:
             for n in self.by_name:
                 if any(re.search(r'\b'+re.escape(norm(alias))+r'\b',nq) for alias in ([n.split(' - ')[0]] if ' - ' in n else [])): matched.append(n)
@@ -72,70 +107,198 @@ class Catalog:
     def ask(self,q):
         q=q.strip(); l=q.lower().replace('−','-').replace('–','-'); l=re.sub(r'\b(four|two|three|one|five|six)\b',lambda m:str({'one':1,'two':2,'three':3,'four':4,'five':5,'six':6}[m[0]]),l)
         if not q: return self.result([],[],'Enter a product question.')
-        if re.search(r'\b(deliver\w*|shipping|ship|stock|availability|lead time|pricing|price|quote|cost|purchase)\b',l): return self.result([],[],'The supplied catalog does not contain live inventory, pricing or delivery commitments. Contact Sales for a current quotation and availability confirmation.',notes=['No supporting commercial data in the supplied workbook.'])
         names=self.names_in(q); compare=bool(re.search(r'\b(compare|comparison|vs|versus|difference)\b',l))
+        if re.search(r'\b(deliver\w*|shipping|ship|stock|availability|lead time|pricing|price|quote|cost|purchase)\b',l):
+            context=[]
+            if names:
+                context.append(f'for {names[0]}')
+            region=re.search(r'\bin\s+([a-z][a-z .-]*)(?:[?.]|$)',l)
+            if region:
+                region_name=norm(region[1]).title()
+                if region_name:
+                    context.append(f'in {region_name}')
+            suffix=f' {" ".join(context)}' if context else ''
+            message=f'The supplied catalog does not contain live inventory, pricing or delivery commitments{suffix}. Contact Sales for a current quotation and availability confirmation.'
+            return self.result([],[],message,notes=['No supporting commercial data in the supplied workbook.'])
         if compare:
             if len(names)<2: return self.result([],[],'Please specify two or more exact product names, or use the Compare tab.')
             return self.result(names,OVERVIEW,'Side-by-side comparison of the listed specifications.',notes=['Base and Super maxima are separate; TOPS and FP4 TFLOPS are not interchangeable. Missing values are not zero. Benchmark your workload before selecting.'])
         filters=[]; fields=[]; notes=[]
-        if re.search(r'\b(eol|end.of.life|discontinued)\b',l):
+        fanless = bool(re.search(r'\bfanless\b',l))
+        industrial = fanless and bool(re.search(r'\bindustrial(?:-grade)?\s+(?:fanless\s+)?(?:environment|edge|vision|systems?|applications?|computers?|deployment)\b',l))
+        vision = fanless and bool(re.search(r'\bvision\b',l))
+        system_cooling = industrial or bool(re.search(r'\b(?:systems?(?![\s-]+on[\s-]+modules?)|computers?)\b',l))
+        active = bool(re.search(r'\bactive (?:fanless )?(?:products?|models?|systems?|modules?)\b|\blifecycle status (?:is )?active\b|\b(?:must be active|still active|in production|non[- ]eol|not eol|not discontinued)\b',l))
+        if fanless and re.search(r'\bactive\s+(?:(?:industrial|fanless|edge)\s+)+(?:products?|models?|systems?|modules?|computers?)\b',l):
+            active = True
+        if not active and re.search(r'\b(eol|end.of.life|discontinued)\b',l):
             if not names or re.search(r'\b(which|list|all)\b',l): filters.append((LIFE,'eq','EOL'))
             fields.append(LIFE); notes.append('Only explicitly listed EOL status is treated as end-of-life; unknown is not active.')
-        if 'system-on-module' in l or 'system on module' in l or re.search(r'\bsoms?\b',l): filters.append((DEVICE,'eq','System-on-Module')); fields.append(DEVICE)
+        if active:
+            filters.append((LIFE,'eq','Active')); fields.append(LIFE)
+            if fanless: notes.append('Active status must be documented. EOL and unlisted lifecycle status do not meet this requirement.')
+        if re.search(r'\b(?:system[\s-]+on[\s-]+modules?|soms?|(?:jetson|igx) modules?)\b',l): filters.append((DEVICE,'eq','System-on-Module')); fields.append(DEVICE)
+        if re.search(r'\bboard kits?\b',l): filters.append((DEVICE,'eq','Board Kit')); fields.append(DEVICE)
+        if not names and re.search(r'\bdeveloper kits?\b',l): filters.append((DEVICE,'eq','Developer Kit')); fields.append(DEVICE)
         if 'jetson' in l and not names: filters.append((PLATFORM,'eq','NVIDIA Jetson')); fields.append(PLATFORM)
         if 'igx' in l and not names: filters.append((PLATFORM,'eq','NVIDIA IGX')); fields.append(PLATFORM)
-        if 'fanless' in l: filters.append(('Cooling','contains','fanless')); fields.append('Cooling')
+        if fanless: fields.append('Cooling')
+        if industrial: fields += [DEVICE,TMIN,TMAX,'Operating Temp Condition','IP Rating','Shock Rating','Vibration Rating','Application Domains','Compute Modules']
         if 'railway' in l or 'railroad' in l: filters.append(('Application Domains','contains','railway')); fields+=['Application Domains','Certifications','Manufacturer']
         def op_from(before,after):
-            if re.search(r'(at least|minimum(?: of)?|>=|no less than|not less than|≥)\s*$',before) or re.match(r'\s*(or more|and above|or higher|\+)',after): return 'gte'
-            if re.search(r'(at most|maximum(?: of)?|max(?:imum)?(?: of)?|up to|<=|no more than|not more than|≤)\s*$',before) or re.match(r'\s*(or less|or lower|and below)',after): return 'lte'
-            if re.search(r'(more than|over|above|>)\s*$',before): return 'gt'
-            if re.search(r'(less than|under|below|<)\s*$',before): return 'lt'
+            if re.search(r'(at least|minimum(?: of)?|>=|no less than|not less than|greater than or equal to|≥)\s*$',before) or re.match(r'\s*(or more|and above|or higher|\+)',after): return 'gte'
+            if re.search(r'(at most|maximum(?: of)?|max(?:imum)?(?: of)?|up to|<=|no more than|not more than|less than or equal to|≤)\s*$',before) or re.match(r'\s*(or less|or lower|and below)',after): return 'lte'
+            if re.search(r'(more than|greater than|over|above|>)\s*$',before): return 'gt'
+            if re.search(r'(less than|lower than|under|below|<)\s*$',before): return 'lt'
             return 'eq'
         # Exclude capacity embedded in product names; treat separately as identity, not filter.
         filter_l=l
         for n in names: filter_l=re.sub(re.escape(n.lower()),' ',filter_l)
-        for m in re.finditer(r'(?<![\w.])(\d+(?:\.\d+)?)\s*(gb|tops|w)(?!\w)',filter_l):
-            unit=m[2]; before=filter_l[max(0,m.start()-70):m.start()]; after=filter_l[m.end():]; op=op_from(before,after)
+        filter_l=re.sub(r'(\d)\s+(base|standard|super)(?:\s+mode)?\s+tops\b',r'\1 tops \2 mode',filter_l)
+        if CURRENT_REQUIREMENT.search(filter_l) and re.search(r'\b(?:current|draw|input|voltage|supply|amps?|amperes?)\b',filter_l):
+            return self.result([],[],'The catalog does not document input current for this filter. Voltage and wattage cannot establish an amperage match.')
+        limits=[]
+        for match in POWER_RANGE.finditer(filter_l):
+            low,low_unit,high,high_unit=match.groups()
+            before=LIMIT_CLAUSE.split(filter_l[:match.start()])[-1]
+            after=LIMIT_CLAUSE.split(filter_l[match.end():],maxsplit=1)[0]
+            clause=before+' '+after
+            if power_limit_field(clause) in BASE_POWER_FIELDS|SUPER_POWER_FIELDS and not re.search(r'\b(?:min(?:imum)?|max(?:imum)?|(?:lower|upper) (?:endpoint|bound))\b',clause):
+                return self.result([],[],POWER_RANGE_CLARIFICATION)
+            limits.extend([(low_unit or high_unit,'gte',float(low),clause),(high_unit,'lte',float(high),clause)])
+        filter_l=POWER_RANGE.sub(' ',filter_l)
+        for m in NUMBER_UNIT.finditer(filter_l):
+            before=LIMIT_CLAUSE.split(filter_l[:m.start()])[-1]
+            after=LIMIT_CLAUSE.split(filter_l[m.end():],maxsplit=1)[0]
+            unit=m[2]
+            operator=op_from(before,after)
+            if (unit=='kw' or unit.startswith('w')) and operator=='eq' and re.search(r'\b(?:max|maximum)\b.*\bof\s*$',before):
+                operator='lte'
+            limits.append((unit,operator,float(m[1].replace(',','')),before+' '+after))
+        if len(limits)>1 and re.search(r'\bor\b(?!\s+(?:less|more|higher|lower|equal)\b)',filter_l):
+            return self.result([],[],'Alternative numeric filters are ambiguous here. Please ask for one set of constraints at a time.')
+        selected_power=set()
+        for unit,op,value,clause in limits:
+            if unit=='kw' or unit.startswith('w'):
+                f=power_limit_field(clause)
+                if f is None: return self.result([],[],POWER_CONFIGURATION_UNKNOWN if GPU_CONFIGURATION.search(clause) else POWER_CLARIFICATION)
+                selected_power.add(f); fields.append(f)
+                filters.append((f,op,value*1000 if unit=='kw' else value))
+        power_modes={mode for fs,mode in ((BASE_POWER_FIELDS,'base'),(SUPER_POWER_FIELDS,'super')) if fs & selected_power}
+        for unit,op,value,clause in limits:
             if unit=='gb':
-                if 'storage' in l and not re.search(r'\b(ram|memory)\b',l): f='Onboard Storage [GB]'
-                elif re.search(r'\b(ram|memory)\b',l) or op!='eq': f=RAM
+                if re.search(r'\b(storage|ssd|nvme|emmc)\b',clause): f='Onboard Storage [GB]'
+                elif re.search(r'\b(ram|memory)\b',clause) or op!='eq': f=RAM
                 else: continue
-            elif unit=='tops': f=SUPER if 'super' in l else TOPS
-            else:
-                if not re.search(r'\b(power|watt\w*|consumption|envelope)\b',l): continue
-                if 'consumption' in l or 'system power' in l: f='Max Power Consumption [W]'
-                elif 'super' in l and 'base' not in l: f=SP_MAX
-                elif 'base' in l or 'envelope' in l or any(x[0]==DEVICE for x in filters): f=POWER
-                else: return self.result([],[],'Do you mean module base power envelope, Super-mode power envelope, or maximum system power consumption? These are different catalog fields.')
-                if op=='eq': return self.result([],[],'Please specify whether the wattage is an exact requirement or an upper/lower bound (for example, base power envelope at most 30 W).')
-            filters.append((f,op,float(m[1]))); fields.append(f)
+            elif unit=='tops':
+                modes=operating_modes(clause)
+                if POWER_WITHOUT_DGPU in selected_power or (SYSTEM_POWER in selected_power and modes):
+                    return self.result([],[],'The catalog does not establish that the requested TOPS and system power describe the same operating mode or configuration.')
+                if len(modes|power_modes)>1:
+                    return self.result([],[],'Specify one operating mode for the paired TOPS and module power limits.')
+                f=SUPER if modes|power_modes=={'super'} else TOPS
+            elif unit.startswith('v') and re.search(r'\b(input|voltage)\b',clause):
+                if op=='eq':
+                    filters.extend([('Power Input min (V)','lte',value),('Power Input max (V)','gte',value)])
+                    fields+=['Power Input min (V)','Power Input max (V)']; continue
+                f='Power Input min (V)' if re.search(r'\b(?:min|minimum|lower)\b',clause) else 'Power Input max (V)'
+            elif unit=='tflops':
+                return self.result([],[],'This offline filter supports numeric TOPS thresholds. Check the separate FP4 and FP32 values in the catalog.')
+            else: continue
+            filters.append((f,op,value)); fields.append(f)
         for pat,f in [(r'(\d+)\s*gmsl','GMSL Camera Inputs'),(r'(\d+)\s*poe','PoE Port Count')]:
             m=re.search(pat,l)
             if m: filters.append((f,'gte',int(m[1]))); fields.append(f)
+        if fanless:
+            mipi = re.search(r'\b(\d+)\s+mipi\b',l)
+            if mipi:
+                before = LIMIT_CLAUSE.split(l[:mipi.start()])[-1]
+                after = LIMIT_CLAUSE.split(l[mipi.end():],maxsplit=1)[0]
+                operator = op_from(before,after)
+                if operator=='eq' and not re.search(r'\bexactly\s*$',before): operator='gte'
+                filters.append(('MIPI Camera Inputs',operator,int(mipi[1])))
+                fields.append('MIPI Camera Inputs')
+            elif not re.search(r'\b\d+\s+gmsl\b',l) and re.search(r'\b\d+\s+(?:[a-z][\w.-]*\s+){0,2}cameras?\b',l):
+                return self.result([],[],'Specify the required camera interface so the offline catalog can verify the camera count.')
+        ratings = set(re.findall(r'\bip\s*(\d{2})\b',l))
+        if ratings:
+            if len(ratings)>1 or re.search(r'\b(?:at least|minimum)\s+ip\s*\d{2}\b',l):
+                return self.result([],[],'Please specify the exact required IP rating. The offline catalog does not rank IP ratings.')
+            filters.append(('IP Rating','eq','IP'+next(iter(ratings)))); fields.append('IP Rating')
         if re.search(r'\bpoe\b',l) and 'PoE Port Count' not in fields: filters.append(('PoE','eq','Yes')); fields.append('PoE')
         temp=re.search(r'(-?\d+)\s*(?:°\s*c)?\s*(?:to|through)\s*(-?\d+)\s*°?\s*c\b',l)
-        if temp: filters.extend([(TMIN,'lte',int(temp[1])),(TMAX,'gte',int(temp[2]))]); fields += [TMIN,TMAX,'Operating Temp Condition']
+        if temp:
+            minimum, maximum = map(int, temp.groups())
         else:
-            m=re.search(r'(-?\d+)\s*°\s*c\b',l)
-            if m: filters.extend([(TMIN,'lte',int(m[1])),(TMAX,'gte',int(m[1]))]); fields += [TMIN,TMAX,'Operating Temp Condition']
+            temp=re.search(r'(-?\d+)\s*°\s*c\b',l)
+            if temp: minimum = maximum = int(temp[1])
+        if temp:
+            filters.extend([(TMIN,'lte',minimum),(TMAX,'gte',maximum)])
+            fields += [TMIN,TMAX,'Operating Temp Condition']
         if re.search(r'\b(memory|ram)\b',l): fields += [RAM,'Memory Type']
         if re.search(r'\b(performance|tops|ai performance)\b',l): fields += [TOPS,SUPER,FP4,'AI Performance Basis']
-        if re.search(r'\b(base|super|power|watt\w*)\b',l) and not temp: fields += [P_MIN,POWER,SP_MIN,SP_MAX] if 'consumption' not in l else ['Max Power Consumption [W]']
+        if re.search(r'\b(power|watts?)\b|\bbase\b.*\bsuper\b',l) and not temp and not selected_power:
+            if names and (lookup_power:=power_limit_field(filter_l)) is not None:
+                fields.append(lookup_power)
+            elif names and GPU_CONFIGURATION.search(filter_l):
+                return self.result([],[],POWER_CONFIGURATION_UNKNOWN)
+            elif not re.search(r'\b(?:power supply|input power|power input)\b',l):
+                fields += [SYSTEM_POWER] if re.search(r'\b(?:consumption|system power|power draw)\b',l) else [P_MIN,POWER,SP_MIN,SP_MAX]
         if 'railway' in l: fields += RAIL; notes.append('Confirm temperature conditions, camera compatibility, certifications for the target installation and workload performance before design-in.')
         for aliases,f in [(['storage'],'Onboard Storage [GB]'),(['certification'],'Certifications'),(['cooling'],'Cooling'),(['dimensions','size'],'Dimensions'),(['bandwidth'],'Memory Bandwidth (GB/s)'),(['manufacturer'],'Manufacturer'),(['usb'],'USB Ports'),(['ethernet'],'Ethernet Ports'),(['temperature'],TMAX),(['gpu'],'GPU Architecture'),(['cpu'],'CPU Cores')]:
             if any(a in l for a in aliases): fields.append(f)
-        if not filters and not names:
+        if not filters and not names and not fanless:
             if 'all products' in l or 'list products' in l: return self.result(list(self.by_name),[DEVICE,PLATFORM,RAM,LIFE],'All catalog products.')
-            return self.result([],[],'I could not map that question to a supported offline catalog query. Try an exact product name, a comparison, RAM/TOPS/power filter, EOL, or use Catalog Explorer. Enable optional AI mode for broader questions.')
+            return self.result([],[],'I could not map that question to a supported offline catalog query. Try an exact product name, a comparison, RAM/TOPS/power filter, EOL, or use Catalog Explorer.')
         if not filters and names and not fields:
             return self.result(names,[f for f in self.fields if f!='Product' and any(self.by_name[n].get(f) is not None for n in names)],'Product specification sheet. Unrecognized requests are not inferred.',notes=['See the listed fields and evidence; for an unlisted specification contact Applications Engineering.'])
         # Product lookup requests should not discard the named product for missing categorical facts.
-        lookup=bool(names and not re.search(r'\b(which|find|recommend|shortlist|meet|fits?|at least|at most|under|or less|or more)\b',l))
+        lookup=bool(names and not filters)
         matched=names if lookup else self.apply(filters,names)
+        if selected_power:
+            notes.append('Power limit evaluated using: '+', '.join(sorted(selected_power))+'. Unknown values do not qualify.')
+        if fanless:
+            if vision: fields += ['MIPI Camera Inputs','GMSL Camera Inputs']
+            matched = self.apply(filters,names)
+            candidates = []
+            confirmed = 0
+            for name in matched:
+                product = self.by_name[name]
+                cooling = (product.get('Cooling') or '').strip().casefold()
+                if system_cooling and product.get(DEVICE) in ('System-on-Module','Developer Kit','Board Kit'):
+                    if name in names: notes.append(f'{name} is listed as {product[DEVICE]}. Confirm cooling and environment on the complete system.')
+                    continue
+                if cooling not in ('fanless','fan/fanless'):
+                    if name in names:
+                        notes.append(f'{name}: fanless operation is not established by the catalog.')
+                    continue
+                qualifiers = []
+                if cooling=='fan/fanless': qualifiers.append('confirm the fanless configuration')
+                condition = product.get('Operating Temp Condition')
+                if condition and (industrial or TMIN in fields): qualifiers.append(condition)
+                if industrial:
+                    domains = (product.get('Application Domains') or '').casefold()
+                    limits = number(product.get(TMIN)) and number(product.get(TMAX))
+                    evidence = any(product.get(f) for f in ('IP Rating','Shock Rating','Vibration Rating'))
+                    if 'industrial' not in domains and not (limits and evidence):
+                        qualifiers.append('industrial operating conditions are not sufficiently documented')
+                    if not temp: qualifiers.append('confirm the required site temperature range and environmental limits')
+                if vision: qualifiers.append('validate the camera interfaces, camera count and inference workload for the vision application')
+                if qualifiers:
+                    notes.append(f'{name} is conditional: {", ".join(qualifiers)}.')
+                else:
+                    confirmed += 1
+                    notes.append(f'{name} meets the documented cooling and stated catalog filters.')
+                if product.get(LIFE)=='EOL': notes.append(f'{name} is listed as end-of-life (EOL). Confirm supply and support before a new deployment.')
+                elif not product.get(LIFE): notes.append(f'{name}: lifecycle status is not documented in the supplied catalog.')
+                candidates.append(name)
+            message = f'{confirmed} confirmed match(es) for the stated catalog requirements.' if confirmed else 'No product in the supplied catalog is fully confirmed to satisfy all the stated requirements.'
+            if len(candidates)>confirmed: message += ' Conditional alternatives are listed below.'
+            if industrial: notes.append('A standalone module requires a validated carrier, enclosure, power supply and thermal design before complete-system suitability can be assessed.')
+            return self.result(candidates,fields+[LIFE],message,notes=notes)
         if filters and not lookup:
             notes.insert(0,'Applied: '+'; '.join(f'{f} {op} {v:g}' if number(v) else f'{f} {op} {v}' for f,op,v in filters)+'. Unknown values do not qualify.')
-        if POWER in fields and filters: fields += [SP_MAX,TOPS]; notes.append('A base-mode power match does not imply a Super-mode match.')
+        if POWER in selected_power: fields += [SP_MAX,TOPS]; notes.append('A base-mode power match does not imply a Super-mode match.')
         if TMAX in fields: notes.append('Device operating temperature is not module junction or TTP temperature; check the listed operating conditions.')
         if not matched: return self.result([],[],'No catalog products satisfy all recognized constraints. Missing values were excluded.',notes=notes)
         return self.result(matched,list(dict.fromkeys(fields+[LIFE])),f'{len(matched)} product{"s" if len(matched)!=1 else ""} '+('matched the documented constraints.' if filters and not lookup else 'with listed specifications.'),notes=notes)
