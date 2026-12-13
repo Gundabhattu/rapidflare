@@ -67,7 +67,7 @@ def extract(paths, open_pdf=fitz.open):
         with doc:
             if not len(doc):
                 raise ValueError(f'Empty PDF: {path.name}')
-            lines = [clean(line) for line in doc[0].get_text().splitlines() if clean(line)]
+            lines = list(filter(None, map(clean, doc[0].get_text().splitlines())))
             if len(lines) < 3 or lines[0] != 'Page 1' or 'Specifications' not in lines[2:]:
                 raise ValueError(f'Unsupported title or specification heading: {path.name} page 1')
             title = lines[1]
@@ -167,9 +167,17 @@ def export_public_catalog(products,sources,audit):
     with path.open('w',encoding='utf-8') as f: json.dump(catalog,f,ensure_ascii=False,separators=(',',':'),allow_nan=False)
 
 def export(products,sources,audit,output):
-    cols=catalog_columns(products)
+    columns = catalog_columns(products)
+    populated = Counter(field for product in products for field in product)
+    sheets = [
+        ("Products", columns, [[product.get(field) for field in columns] for product in products]),
+        ("Sources", ["Product", "Field", "Value", "PDF", "Page", "Category", "Raw evidence"], sources),
+        ("Extraction audit", ["Product", "PDF", "Pages", "Table rows", "Catalog values", "Status"], audit),
+        ("Coverage", ["Field", "Products populated", "Products missing"],
+         [[field, populated[field], len(products) - populated[field]] for field in columns]),
+    ]
     if Workbook is None:
-        return write_xlsx(output, [("Products",[cols]+[[r.get(k) for k in cols] for r in products]),("Sources",[["Product","Field","Value","PDF","Page","Category","Raw evidence"]]+sources),("Extraction audit",[["Product","PDF","Pages","Table rows","Catalog values","Status"]]+audit),("Coverage",[["Field","Products populated","Products missing"]]+[[k,sum(k in r for r in products),sum(k not in r for r in products)] for k in cols])])
+        return write_xlsx(output, [(name, [headers] + rows) for name, headers, rows in sheets])
     wb=Workbook.create()
     def sheet(name,headers,rows):
         s=wb.worksheets.add(name); rng=s.get_range_by_indexes(0,0,len(rows)+1,len(headers)); rng.values=[headers]+rows
@@ -177,8 +185,9 @@ def export(products,sources,audit,output):
         rng.format.column_width=23; s.get_range_by_indexes(0,0,len(rows)+1,1).format.column_width=36
         rng.format.wrap_text=True; s.freeze_panes.freeze_rows(1); s.tables.add(rng.address.split('!')[-1],True,name.replace(' ','')+'Table')
         return s
-    sheet('Products',cols,[[r.get(k) for k in cols] for r in products]); sheet('Sources',['Product','Field','Value','PDF','Page','Category','Raw evidence'],sources); sheet('Extraction audit',['Product','PDF','Pages','Table rows','Catalog values','Status'],audit)
-    sheet('Coverage',['Field','Products populated','Products missing'],[[k,sum(k in r for r in products),sum(k not in r for r in products)] for k in cols]); SpreadsheetFile.export_xlsx(wb).save(str(output))
+    for name, headers, rows in sheets:
+        sheet(name, headers, rows)
+    SpreadsheetFile.export_xlsx(wb).save(str(output))
 
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--input',required=True); p.add_argument('--output',default='catalog.xlsx')

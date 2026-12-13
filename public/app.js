@@ -33,7 +33,7 @@ const QUESTIONS = [
 ];
 let data;
 const productsByName = new Map();
-let lookup = new Map();
+const lookup = new Map();
 let serial = 0;
 let busy = false;
 
@@ -57,7 +57,6 @@ function cell(value, evidence, refs, prefix) {
         const link = E('a', 'source', `PDF · p. ${evidence.Page}`);
         link.href = `#${prefix}-${evidence.id}`;
         link.addEventListener('click', event => {
-            event.preventEvent?.();
             event.preventDefault();
             const target = $(`${prefix}-${evidence.id}`);
             if (target) {
@@ -184,17 +183,20 @@ function explore() {
     const search = $('search').value.toLowerCase();
     const platform = $('platform').value;
     const ram = $('ram').value;
+    const minimumRam = Number(ram);
     const life = $('life').value;
     const products = data.products.filter(product =>
         [product.Product, product.Manufacturer, product['Compute Module Families'], product['Compute Modules']]
             .join(' ').toLowerCase().includes(search) &&
         (!platform || product[PLATFORM] === platform) &&
-        (!ram || (typeof product[RAM] === 'number' && product[RAM] >= Number(ram))) &&
+        (!ram || (typeof product[RAM] === 'number' && product[RAM] >= minimumRam)) &&
         (!life || (life === 'unknown' ? !known(product[LIFE]) : product[LIFE] === life))
     );
     $('exploreCount').textContent = `${products.length} of ${data.products.length} products · unknown RAM excluded when minimum is set`;
-    $('productGrid').replaceChildren();
-    $('detail').replaceChildren();
+    const grid = $('productGrid');
+    const detailHost = $('detail');
+    grid.replaceChildren();
+    detailHost.replaceChildren();
     for (const product of products) {
         const card = E('article', 'product');
         card.append(
@@ -212,15 +214,15 @@ function explore() {
         const button = E('button', 'secondary', 'View specifications ↗');
         button.onclick = () => {
             const detail = E('div', 'detail');
-            $('detail').replaceChildren(detail);
+            detailHost.replaceChildren(detail);
             const fields = data.fields.filter(field => field !== 'Product' && known(product[field]));
             renderVertical([product.Product], fields, detail);
             detail.scrollIntoView({block: 'start', behavior: 'smooth'});
         };
         card.append(button);
-        $('productGrid').append(card);
+        grid.append(card);
     }
-    if (!products.length) $('productGrid').append(E('div', 'empty', 'No documented matches. Try removing a filter.'));
+    if (!products.length) grid.append(E('div', 'empty', 'No documented matches. Try removing a filter.'));
 }
 
 function renderVertical(names, fields, host) {

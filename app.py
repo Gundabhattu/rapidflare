@@ -2,10 +2,12 @@
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import argparse, json, re, webbrowser
+from operator import ge, gt, le, lt
 from urllib.parse import urlsplit
 from openpyxl import load_workbook
 
 ROOT = Path(__file__).resolve().parent
+NUMERIC_COMPARISONS = {'gte': ge, 'lte': le, 'gt': gt, 'lt': lt}
 RAM='Memory [GB]'; TOPS='Max AI Performance (TOPS) [TOPS]'; SUPER='Max AI Performance, Super mode (TOPS) [TOPS]'; POWER='Power Envelope max (W)'; P_MIN='Power Envelope min (W)'; SP_MAX='Power Envelope, Super mode max (W)'; SP_MIN='Power Envelope, Super mode min (W)'; TMIN='Min Operating Temp (device) [°C]'; TMAX='Max Operating Temp (device) [°C]'; LIFE='Lifecycle Status'; DEVICE='Device Type'; PLATFORM='Compute Platforms'; FP4='Max FP4 AI Performance (TFLOPS) [TFLOPS]'
 SYSTEM_POWER='Max Power Consumption [W]'
 POWER_WITHOUT_DGPU='Maximum System Power without dGPU [W]'
@@ -67,6 +69,11 @@ class Catalog:
         vals={(p['Product'],k):v for p in self.products for k,v in p.items() if v is not None and v!=''}
         if vals!={k:s['Value'] for k,s in self.evidence.items()}: raise ValueError('Catalog and Sources values differ. Re-run ingestion.')
         if len(self.by_name)!=len(self.products) or not all(s['PDF'] and isinstance(s['Page'],int) and s['Page']>=1 for s in self.sources): raise ValueError('Invalid product identities or PDF references.')
+        # Names are fixed until the server reloads the workbook. Prefer the longest exact match.
+        self.name_patterns = [
+            (name, re.compile(r'(?<!\w)' + re.escape(norm(name)) + r'(?!\w)'))
+            for name in sorted(self.by_name, key=len, reverse=True)
+        ]
     def data(self): return {'products':self.products,'fields':self.fields,'sources':list(self.evidence.values()),'stats':{'products':len(self.products),'sources':len(self.sources),'rows':sum(a['Table rows'] for a in self.audit),'fields':len(self.fields)},'questions':QUESTIONS}
     def result(self,names,fields,message,mode='Catalog',notes=None):
         fields=list(dict.fromkeys(fields)); names=list(dict.fromkeys(names)); rows=[]
@@ -78,8 +85,8 @@ class Catalog:
         return {'message':message,'fields':fields,'rows':rows,'notes':notes or [],'mode':mode}
     def names_in(self,q):
         nq=norm(q); matched=[]; occupied=[]
-        for name in sorted(self.by_name,key=len,reverse=True):
-            for m in re.finditer(r'(?<!\w)'+re.escape(norm(name))+r'(?!\w)',nq):
+        for name, pattern in self.name_patterns:
+            for m in pattern.finditer(nq):
                 if not any(m.start()<b and m.end()>a for a,b in occupied): matched.append(name); occupied.append((m.start(),m.end())); break
         # Common comparison shorthand: "AGX Orin 32GB and 64GB"
         shorthand=re.search(r'\bagx orin (?:32gb|64gb) (?:and|vs|versus|or) (32gb|64gb)\b',nq)
@@ -102,7 +109,7 @@ class Catalog:
             if op=='eq': return str(x).casefold()==str(v).casefold() if not number(x) or not number(v) else x==v
             if op=='contains': return str(v).casefold() in str(x).casefold()
             if not number(x) or not number(v): return False
-            return {'gte':lambda:x>=v,'lte':lambda:x<=v,'gt':lambda:x>v,'lt':lambda:x<v}[op]()
+            return NUMERIC_COMPARISONS[op](x,v)
         return [p['Product'] for p in ps if all(passes(p,*f) for f in filters)]
     def ask(self,q):
         q=q.strip(); l=q.lower().replace('−','-').replace('–','-'); l=re.sub(r'\b(four|two|three|one|five|six)\b',lambda m:str({'one':1,'two':2,'three':3,'four':4,'five':5,'six':6}[m[0]]),l)
@@ -259,7 +266,6 @@ class Catalog:
             notes.append('Power limit evaluated using: '+', '.join(sorted(selected_power))+'. Unknown values do not qualify.')
         if fanless:
             if vision: fields += ['MIPI Camera Inputs','GMSL Camera Inputs']
-            matched = self.apply(filters,names)
             candidates = []
             confirmed = 0
             for name in matched:

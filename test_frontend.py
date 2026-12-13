@@ -1,9 +1,9 @@
 import json
-import os
-import shutil
-import subprocess
 import unittest
-from app import Catalog, ROOT, QUESTIONS, RAM, TOPS, SUPER, P_MIN, POWER, SP_MIN, SP_MAX, TMIN, TMAX, LIFE, DEVICE, PLATFORM
+from http.server import ThreadingHTTPServer
+from threading import Thread
+from urllib.request import Request, urlopen
+from app import Catalog, Handler, ROOT, QUESTIONS, RAM, TOPS, SUPER, P_MIN, POWER, SP_MIN, SP_MAX, TMIN, TMAX, LIFE, DEVICE, PLATFORM
 
 NO_CONFIRMED_FANLESS_MATCH = 'no product in the supplied catalog is fully confirmed to satisfy all the stated requirements.'
 
@@ -93,27 +93,6 @@ FILTER_CASES = (
     ('Which fanless systems offer at least 256 GB RAM?', set(), None, NO_CONFIRMED_FANLESS_MATCH),
     (QUESTIONS[4], set(), None, 'sales'),
 )
-
-STATIC_HARNESS = """
-const fs = require('node:fs');
-const vm = require('node:vm');
-const script = fs.readFileSync('public/app.js', 'utf8');
-const fixtures = JSON.parse(fs.readFileSync(0, 'utf8'));
-const catalog = JSON.parse(fs.readFileSync('public/catalog.json', 'utf8'));
-const context = {catalog, fixtures, document: {
-    querySelectorAll: () => [],
-    getElementById: () => ({addEventListener() {}})
-}, fetch: () => new Promise(() => {})};
-vm.createContext(context);
-vm.runInContext(script, context);
-const result = vm.runInContext(`
-    data = catalog;
-    for (const product of data.products) productsByName.set(product.Product, product);
-    for (const item of data.sources) lookup.set(JSON.stringify([item.Product, item.Field]), item);
-    ({questions: QUESTIONS, answers: fixtures.map(answerQuestion)});
-`, context);
-process.stdout.write(JSON.stringify(result));
-"""
 
 class TestFrontend(unittest.TestCase):
     @classmethod
@@ -272,23 +251,38 @@ class TestFrontend(unittest.TestCase):
     def test_catalog_filter_regressions(self):
         self.check_filter_cases([self.c.ask(case[0]) for case in FILTER_CASES])
 
-    def static_answers(self, node, questions):
-        run = subprocess.run(
-            [node, '-e', STATIC_HARNESS], cwd=ROOT,
-            input=json.dumps(questions),
-            capture_output=True, encoding='utf-8', timeout=20,
-        )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        results = json.loads(run.stdout)
-        self.assertEqual(results['questions'], DEMO_QUESTIONS)
-        self.assertEqual(len(results['answers']), len(questions))
-        return results['answers']
-
-    def test_static_catalog_filter_regressions(self):
+    def test_frontend_delegates_assistant_questions_to_backend(self):
         script = (ROOT / 'public' / 'app.js').read_text(encoding='utf-8')
         self.assertIn("fetch('/api/ask'", script)
         self.assertNotIn('answerQuestion', script)
-        self.check_filter_cases([self.c.ask(case[0]) for case in FILTER_CASES])
+
+    def test_local_server_serves_frontend_and_assistant_api(self):
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            server.catalog = self.c
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                base_url = f'http://127.0.0.1:{server.server_port}'
+                with urlopen(base_url, timeout=5) as response:
+                    page = response.read().decode('utf-8')
+                    self.assertIn('/style.css', page)
+                    self.assertIn('/app.js', page)
+                for path, content_type in (('/app.js', 'text/javascript'), ('/style.css', 'text/css')):
+                    with urlopen(base_url + path, timeout=5) as response:
+                        self.assertIn(content_type, response.headers['Content-Type'])
+                with urlopen(base_url + '/catalog.json', timeout=5) as response:
+                    self.assertEqual(json.loads(response.read())['stats']['products'], 20)
+                request = Request(
+                    base_url + '/api/ask',
+                    data=json.dumps({'question': QUESTIONS[0]}).encode('utf-8'),
+                    headers={'Content-Type': 'application/json'},
+                    method='POST',
+                )
+                with urlopen(request, timeout=5) as response:
+                    self.check_demo_lookup(json.loads(response.read()))
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_demo_commercial_handoff_preserves_product_and_region(self):
         responses = {'Python': self.ask(4)}
