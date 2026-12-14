@@ -25,15 +25,15 @@ const overview = [
     TMIN, TMAX, 'Operating Temp Condition', LIFE
 ];
 const QUESTIONS = [
-    'What memory and AI performance does Jetson Orin NX 16GB offer in base and Super modes?',
-    'Compare Jetson AGX Orin 32GB and 64GB for an AI design.',
-    'Which Jetson system-on-modules have at least 16 GB RAM and a listed base power envelope maximum of 30 W or less?',
-    'We need a fanless railway edge computer with four GMSL cameras, two PoE ports and operation from -20 to 60°C. What fits?',
-    'Can you guarantee delivery of 500 EAC-2100 units next month?'
+    'What memory and AI performance does the Jetson Orin NX 16GB offer in Base and Super modes?',
+    'Compare Jetson AGX Orin 32GB and Jetson AGX Orin 64GB in terms of AI performance, memory capacity, memory bandwidth and power consumption.',
+    'Which Jetson modules offer at least 100 TOPS of AI performance and at least 16GB of RAM?',
+    'I am building an industrial edge AI vision system that requires fanless operation, at least 16GB of RAM and reliable operation in an industrial environment. Which products would you recommend and why?',
+    'What is the current purchase price and delivery lead time of the Jetson AGX Thor T5000 in India?'
 ];
-const numberWords = {one: 1, two: 2, three: 3, four: 4, five: 5, six: 6};
 let data;
-let lookup = new Map();
+const productsByName = new Map();
+const lookup = new Map();
 let serial = 0;
 let busy = false;
 
@@ -49,24 +49,27 @@ function fmt(value) {
     return known(value) ? String(value) : 'Not listed';
 }
 
+function appendSource(host, evidence, refs, prefix) {
+    if (!evidence) return;
+    refs.set(evidence.id, evidence);
+    const link = E('a', 'source', `PDF · p. ${evidence.Page}`);
+    link.href = `#${prefix}-${evidence.id}`;
+    link.addEventListener('click', event => {
+        event.preventDefault();
+        const target = $(`${prefix}-${evidence.id}`);
+        if (target) {
+            target.closest('details').open = true;
+            target.scrollIntoView({block: 'nearest'});
+            target.focus();
+        }
+    });
+    host.append(link);
+}
+
 function cell(value, evidence, refs, prefix) {
     const td = E('td');
     td.append(E('div', known(value) ? '' : 'unknown', fmt(value)));
-    if (evidence) {
-        refs.set(evidence.id, evidence);
-        const link = E('a', 'source', `PDF · p. ${evidence.Page}`);
-        link.href = `#${prefix}-${evidence.id}`;
-        link.addEventListener('click', event => {
-            event.preventDefault();
-            const target = $(`${prefix}-${evidence.id}`);
-            if (target) {
-                target.closest('details').open = true;
-                target.scrollIntoView({block: 'nearest'});
-                target.focus();
-            }
-        });
-        td.append(link);
-    }
+    appendSource(td, evidence, refs, prefix);
     return td;
 }
 
@@ -91,9 +94,17 @@ function renderEvidence(refs, prefix) {
 function renderResult(result, host) {
     const prefix = `r${++serial}`;
     const refs = new Map();
-    host.append(E('div', 'answerlabel', 'Offline catalog · Source-backed results'));
+    host.append(E('div', 'answerlabel', `${result.mode || 'Python catalog assistant'} · Source-backed results`));
     host.append(E('p', '', result.message));
-    if (result.rows.length) {
+    if (result.notes && result.notes.length) {
+        const notes = E('ul', 'notes');
+        for (const note of result.notes) notes.append(E('li', '', note));
+        host.append(notes);
+    }
+    const descriptionIndex = result.fields.indexOf('Description');
+    const specifications = result.fields.map((field, index) => ({field, index}))
+        .filter(({index}) => index !== descriptionIndex);
+    if (result.rows.length && specifications.length) {
         const table = E('table');
         const head = E('thead');
         const header = E('tr');
@@ -104,21 +115,24 @@ function renderResult(result, host) {
                 header.append(E('th', '', row.product));
                 if (row.identity) refs.set(row.identity.id, row.identity);
             }
-            result.fields.forEach((field, index) => {
+            for (const {field, index} of specifications) {
                 const tr = E('tr');
                 tr.append(E('td', '', field));
                 for (const row of result.rows) {
                     tr.append(cell(row.cells[index].value, row.cells[index].source, refs, prefix));
                 }
                 body.append(tr);
-            });
+            }
         } else {
             header.append(E('th', '', 'Product'));
-            for (const field of result.fields) header.append(E('th', '', field));
+            for (const {field} of specifications) header.append(E('th', '', field));
             for (const row of result.rows) {
                 const tr = E('tr');
                 tr.append(cell(row.product, row.identity, refs, prefix));
-                for (const item of row.cells) tr.append(cell(item.value, item.source, refs, prefix));
+                for (const {index} of specifications) {
+                    const item = row.cells[index];
+                    tr.append(cell(item.value, item.source, refs, prefix));
+                }
                 body.append(tr);
             }
         }
@@ -128,176 +142,48 @@ function renderResult(result, host) {
         wrap.append(table);
         host.append(wrap);
     }
-    if (result.notes.length) {
-        const notes = E('ul', 'notes');
-        for (const note of result.notes) notes.append(E('li', '', note));
-        host.append(notes);
+    if (descriptionIndex !== -1) {
+        for (const row of result.rows) {
+            const item = row.cells[descriptionIndex];
+            const description = E('div', 'product-description');
+            description.append(E('strong', '', row.product), E('p', known(item.value) ? '' : 'unknown', fmt(item.value)));
+            appendSource(description, item.source, refs, prefix);
+            host.append(description);
+        }
     }
     host.append(renderEvidence(refs, prefix));
 }
 
-function resultFor(names, fields, message, notes = []) {
-    fields = [...new Set(fields)];
-    return {
-        message,
-        fields,
-        rows: names.map(name => {
-            const product = data.products.find(item => item.Product === name);
-            return {
-                product: name,
-                identity: source(name, 'Product'),
-                cells: fields.map(field => ({
-                    value: product[field] ?? null,
-                    source: source(name, field)
-                }))
-            };
-        }),
-        notes: [...notes, 'Not listed means the value is unavailable in the extracted catalog.']
-    };
-}
-
-function answerQuestion(question) {
-    let text = question.toLowerCase().replace(/[–−]/g, '-');
-    text = text.replace(/\b(one|two|three|four|five|six)\b/g, word => numberWords[word]);
-
-    if (/\b(deliver\w*|shipping|ship|stock|availability|lead time|pricing|price|quote|cost|purchase)\b/.test(text)) {
-        return resultFor([], [], 'The supplied catalog does not contain live inventory, pricing or delivery commitments. Contact Sales for current availability.');
-    }
-
-    const normalize = value => String(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const normalizedQuestion = normalize(text);
-    let names = data.products
-        .map(product => product.Product)
-        .filter(name => normalizedQuestion.includes(normalize(name)));
-
-    if (normalizedQuestion.includes('agx orin')) {
-        for (const capacity of ['32gb', '64gb']) {
-            if (normalizedQuestion.replace(/\s/g, '').includes(capacity)) {
-                const name = data.products.find(product => normalize(product.Product).includes(`agx orin ${capacity}`))?.Product;
-                if (name && !names.includes(name)) names.push(name);
-            }
-        }
-    }
-
-    const comparing = /\b(compare|comparison|versus|vs)\b/.test(text);
-    if (comparing) {
-        if (names.length < 2) return resultFor([], [], 'Specify two or more product names to compare.');
-        return resultFor(names, overview, 'Side-by-side comparison of the listed specifications.', [
-            'Base and Super maxima are separate; TOPS and FP4 TFLOPS are not interchangeable. Missing values are not zero.'
-        ]);
-    }
-
-    const filters = [];
-    const fields = [];
-    const addFilter = (field, predicate) => {
-        filters.push(predicate);
-        fields.push(field);
-    };
-
-    if (/\b(system[\s-]*on[\s-]*modules?|soms?)\b/.test(text)) {
-        addFilter(DEVICE, product => product[DEVICE] === 'System-on-Module');
-    }
-    if (text.includes('jetson') && names.length === 0) {
-        addFilter(PLATFORM, product => product[PLATFORM] === 'NVIDIA Jetson');
-    }
-    if (text.includes('igx') && names.length === 0) {
-        addFilter(PLATFORM, product => product[PLATFORM] === 'NVIDIA IGX');
-    }
-    if (text.includes('fanless')) {
-        addFilter('Cooling', product => String(product.Cooling || '').toLowerCase().includes('fanless'));
-    }
-    if (text.includes('railway') || text.includes('railroad')) {
-        addFilter('Application Domains', product => String(product['Application Domains'] || '').toLowerCase().includes('railway'));
-        fields.push('Certifications', 'Manufacturer');
-    }
-    if (/\b(eol|end of life|discontinued)\b/.test(text)) {
-        addFilter(LIFE, product => product[LIFE] === 'EOL');
-    }
-
-    const ramMatch = text.match(/(?:at least|minimum(?: of)?|no less than|>=)\s*(\d+(?:\.\d+)?)\s*gb/);
-    if (ramMatch) {
-        const minimum = Number(ramMatch[1]);
-        addFilter(RAM, product => typeof product[RAM] === 'number' && product[RAM] >= minimum);
-    }
-
-    const powerMatch = text.match(/(?:at most|maximum(?: of)?|up to|no more than|not more than|<=)\s*(\d+(?:\.\d+)?)\s*w|(\d+(?:\.\d+)?)\s*w\s*(?:or less|and below)/);
-    if (powerMatch) {
-        const maximum = Number(powerMatch[1] || powerMatch[2]);
-        addFilter(POWER, product => typeof product[POWER] === 'number' && product[POWER] <= maximum);
-        fields.push(SP_MAX, TOPS);
-    }
-
-    for (const [pattern, field] of [[/(\d+)\s*gmsl/, 'GMSL Camera Inputs'], [/(\d+)\s*poe/, 'PoE Port Count']]) {
-        const match = text.match(pattern);
-        if (match) {
-            const minimum = Number(match[1]);
-            addFilter(field, product => typeof product[field] === 'number' && product[field] >= minimum);
-        }
-    }
-
-    if (/\bpoe\b/.test(text) && !fields.includes('PoE Port Count')) {
-        addFilter('PoE', product => product.PoE === 'Yes');
-    }
-
-    const temperature = text.match(/(-?\d+)\s*(?:°\s*c)?\s*(?:to|through)\s*(-?\d+)\s*°?\s*c\b/);
-    if (temperature) {
-        const minimum = Number(temperature[1]);
-        const maximum = Number(temperature[2]);
-        addFilter(TMIN, product => typeof product[TMIN] === 'number' && product[TMIN] <= minimum);
-        addFilter(TMAX, product => typeof product[TMAX] === 'number' && product[TMAX] >= maximum);
-        fields.push('Operating Temp Condition');
-    }
-
-    if (/\b(memory|ram)\b/.test(text)) fields.push(RAM, 'Memory Type');
-    if (/\b(performance|tops|ai performance)\b/.test(text)) fields.push(TOPS, SUPER, 'Max FP4 AI Performance (TFLOPS) [TFLOPS]', 'AI Performance Basis');
-    if (/\b(base|super|power|watt\w*)\b/.test(text)) fields.push('Power Envelope min (W)', POWER, 'Power Envelope, Super mode min (W)', SP_MAX);
-
-    if (filters.length) {
-        const matches = data.products
-            .filter(product => names.length === 0 || names.includes(product.Product))
-            .filter(product => filters.every(filter => filter(product)))
-            .map(product => product.Product);
-        const notes = ['Applied the documented constraints; unknown values do not qualify.'];
-        if (fields.includes(POWER)) notes.push('A base-mode power match does not imply a Super-mode match.');
-        if (fields.includes(TMAX)) notes.push('Device operating temperature is not module junction or TTP temperature.');
-        return resultFor(matches, [...fields, LIFE], `${matches.length} product${matches.length === 1 ? '' : 's'} matched the documented constraints.`, notes);
-    }
-
-    if (/\b(all products|list products)\b/.test(text)) {
-        return resultFor(data.products.map(product => product.Product), [DEVICE, PLATFORM, RAM, LIFE], 'All catalog products.');
-    }
-
-    if (names.length) {
-        const product = data.products.find(item => item.Product === names[0]);
-        const productFields = data.fields.filter(field => field !== 'Product' && known(product[field]));
-        return resultFor([names[0]], productFields, 'Product specification sheet. Unrecognized requests are not inferred.', [
-            'See the listed fields and evidence; contact Applications Engineering for unlisted specifications.'
-        ]);
-    }
-
-    return resultFor([], [], 'I could not map that question to a supported offline catalog query. Try an exact product name, comparison, numeric filter, EOL, or use Catalog Explorer.');
-}
-
 async function ask(question) {
-    if (busy || !question.trim()) return;
+    if (!data || busy || !question.trim()) return;
     busy = true;
     $('send').disabled = true;
     $('clear').disabled = true;
     $('welcome').classList.add('hidden');
-    $('messages').append(E('div', 'message user', question));
+    const questionMessage = E('div', 'message user', question);
+    $('messages').append(questionMessage);
     $('question').value = '';
     const answer = E('div', 'message answer');
     $('messages').append(answer);
     answer.scrollIntoView({block: 'end'});
     try {
-        renderResult(answerQuestion(question), answer);
+        const response = await fetch('/api/ask', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({question})
+        });
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({error: 'Unable to query the catalog assistant.'}));
+            throw new Error(error.error || 'Unable to query the catalog assistant.');
+        }
+        renderResult(await response.json(), answer);
     } catch (error) {
-        answer.replaceChildren(E('p', 'error', error.message || 'Unable to query the local catalog.'));
+        answer.replaceChildren(E('p', 'error', error.message || 'Unable to query the catalog assistant.'));
     } finally {
         busy = false;
         $('send').disabled = false;
         $('clear').disabled = false;
-        answer.scrollIntoView({block: 'start'});
+        questionMessage.scrollIntoView({block: 'start'});
     }
 }
 
@@ -315,17 +201,20 @@ function explore() {
     const search = $('search').value.toLowerCase();
     const platform = $('platform').value;
     const ram = $('ram').value;
+    const minimumRam = Number(ram);
     const life = $('life').value;
     const products = data.products.filter(product =>
         [product.Product, product.Manufacturer, product['Compute Module Families'], product['Compute Modules']]
             .join(' ').toLowerCase().includes(search) &&
         (!platform || product[PLATFORM] === platform) &&
-        (!ram || (typeof product[RAM] === 'number' && product[RAM] >= Number(ram))) &&
+        (!ram || (typeof product[RAM] === 'number' && product[RAM] >= minimumRam)) &&
         (!life || (life === 'unknown' ? !known(product[LIFE]) : product[LIFE] === life))
     );
     $('exploreCount').textContent = `${products.length} of ${data.products.length} products · unknown RAM excluded when minimum is set`;
-    $('productGrid').replaceChildren();
-    $('detail').replaceChildren();
+    const grid = $('productGrid');
+    const detailHost = $('detail');
+    grid.replaceChildren();
+    detailHost.replaceChildren();
     for (const product of products) {
         const card = E('article', 'product');
         card.append(
@@ -343,15 +232,15 @@ function explore() {
         const button = E('button', 'secondary', 'View specifications ↗');
         button.onclick = () => {
             const detail = E('div', 'detail');
-            $('detail').replaceChildren(detail);
+            detailHost.replaceChildren(detail);
             const fields = data.fields.filter(field => field !== 'Product' && known(product[field]));
             renderVertical([product.Product], fields, detail);
             detail.scrollIntoView({block: 'start', behavior: 'smooth'});
         };
         card.append(button);
-        $('productGrid').append(card);
+        grid.append(card);
     }
-    if (!products.length) $('productGrid').append(E('div', 'empty', 'No documented matches. Try removing a filter.'));
+    if (!products.length) grid.append(E('div', 'empty', 'No documented matches. Try removing a filter.'));
 }
 
 function renderVertical(names, fields, host) {
@@ -365,12 +254,12 @@ function renderVertical(names, fields, host) {
     head.append(header);
     table.append(head);
     const body = E('tbody');
+    const products = names.map(name => productsByName.get(name));
     for (const field of fields) {
         const row = E('tr');
         row.append(E('td', '', field));
-        for (const name of names) {
-            const product = data.products.find(item => item.Product === name);
-            row.append(cell(product[field], source(name, field), refs, prefix));
+        for (const product of products) {
+            row.append(cell(product[field], source(product.Product, field), refs, prefix));
         }
         body.append(row);
     }
@@ -390,7 +279,7 @@ function compare() {
         return;
     }
     const names = [first, second];
-    const products = data.products.filter(product => names.includes(product.Product));
+    const products = names.map(name => productsByName.get(name));
     const fields = ($('allFields').checked ? data.fields.filter(field => field !== 'Product') : overview)
         .filter(field => products.some(product => known(product[field])));
     const detail = E('div', 'detail');
@@ -409,6 +298,7 @@ async function start() {
         const response = await fetch('/catalog.json');
         if (!response.ok) throw new Error('Catalog unavailable');
         data = await response.json();
+        for (const product of data.products) productsByName.set(product.Product, product);
         for (const item of data.sources) lookup.set(JSON.stringify([item.Product, item.Field]), item);
         $('status').textContent = '● Catalog connected';
         $('sideCount').textContent = `${data.stats.products} products · ${data.stats.sources} sources`;
@@ -423,16 +313,14 @@ async function start() {
             $('stats').append(metric);
         }
         initPrompts();
-        $('ai').disabled = true;
-        $('aiHint').textContent = '(offline · static deployment)';
         for (const platform of new Set(data.products.map(product => product[PLATFORM]).filter(Boolean))) {
             $('platform').append(new Option(platform, platform));
         }
         for (const id of ['compareA', 'compareB']) {
             for (const product of data.products) $(id).append(new Option(product.Product, product.Product));
         }
-        $('compareA').value = data.products.find(product => product.Product === 'Jetson AGX Orin 32GB')?.Product || data.products[0].Product;
-        $('compareB').value = data.products.find(product => product.Product === 'Jetson AGX Orin 64GB')?.Product || data.products[1].Product;
+        $('compareA').value = productsByName.get('Jetson AGX Orin 32GB')?.Product || data.products[0].Product;
+        $('compareB').value = productsByName.get('Jetson AGX Orin 64GB')?.Product || (data.products[1] || data.products[0]).Product;
         explore();
         compare();
     } catch (error) {

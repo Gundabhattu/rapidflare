@@ -1,56 +1,60 @@
 # Rapidflare | NVIDIA Marketplace pre-sales demo
 
+Project repository: [Gundabhattu/rapidflare](https://github.com/Gundabhattu/rapidflare).
+
 ## Run the ingestion pipeline
 Python 3.10+; no API keys, network calls or LLMs required. From this directory:
 
 ```bash
 py -m pip install -r requirements.txt
-py ingest.py --input path/to/fde-datasheets.zip --output catalog.xlsx
+py ingest.py --input path/to/fde-datasheets.zip --manifest expected-datasheets.txt --output catalog.xlsx
 ```
-On macOS/Linux use `python3` instead of `py`. An extracted PDF folder is also accepted. The supplied workbook uses the optional artifact_tool formatter; the included standard-library OOXML fallback produces the same data and sheets with simpler styling. No source PDFs are committed.
+On macOS/Linux use `python3` instead of `py`. An extracted PDF folder is also accepted. The assignment manifest verifies the exact 20 PDF filenames for both input types. Omit the manifest for other batches that use the same layout. The bundled workbook writer runs without optional formatting packages. No source PDFs are committed.
+
+The ingestion command writes the canonical `catalog.xlsx`. Regenerate it after changing the datasheets, then run `py -m unittest discover -v` to validate extraction, source evidence and the Python catalog assistant.
 
 ## Workflow
 ```mermaid
 flowchart TD
  A[PDF ZIP or folder] --> B[PyMuPDF page and table extraction]
- B --> C[Validate headers and unique fields]
- C --> D[Normalize numeric values and ranges]
+ B --> C[Validate manifest, table headers and product identities]
+ C --> D[Normalize structured specs and selected narrative facts]
  D --> E[Excel Products + Sources + Audit + Coverage]
- E --> F[ChatGPT agent with data analysis]
- F --> G[Customer answers with PDF and page citations]
+ E --> F[Canonical catalog.xlsx]
+ F --> G[Native ChatGPT demo using workbook and agent_prompt.md]
 ```
-Only the final agent uses an LLM. The pipeline is deterministic and reads every table page. The title and introductory description are also captured. Unknown table layouts or duplicate fields fail explicitly instead of silently losing values.
+AI assists development, independent review, and the native ChatGPT agent's reasoning. Ingestion is deterministic and uses no AI. It reads every table page and captures the title and introductory description. Unknown table layouts or duplicate fields fail explicitly.
+
+The local server serves catalog data from the Excel workbook at `/catalog.json` and answers questions through `POST /api/ask`. The checked-in `public/catalog.json` supports static catalog browsing and comparison. The assistant requires the Python server.
 
 ## Catalog design and rationale
-Products: 20 rows, 82 columns; one row per named product. All 466 specification table rows are retained, plus title and narrative; splitting ranges produces 529 sourced catalog values. Numeric RAM, performance, power and temperature fields support exact filters. Separate base/Super, TOPS/FP4/FP32, input voltage/system consumption/module envelope, and device ambient/module TTP/junction fields prevent false comparisons. I/O, camera interfaces, PoE, certifications, cooling and lifecycle support engineering design-in. Raw narrative preserves context that is not in the tables. Missing cells mean not listed in the extracted table, not zero or no. Manufacturer and device type are not inferred when absent.
+Products contains 20 product rows and 89 columns. All 466 specification table rows are preserved. Together with identities, descriptions, range endpoints, and 19 additional narrative extractions, the catalog has 548 cited values. Numeric RAM, performance, power and temperature fields support exact filters. Separate base/Super, TOPS/FP4/FP32, input voltage/system consumption/module envelope, and device ambient/module TTP/junction fields prevent false comparisons. I/O, camera interfaces, PoE, certifications, cooling and lifecycle support engineering design-in. Raw narrative preserves context that is not in the tables. Missing cells mean not listed in the extracted table, not zero or no. Manufacturer and device type are not inferred when absent.
 
 Sources: one record per populated product field with normalized value, filename, 1-based PDF page, category and raw evidence. Range endpoints share the original range evidence. Extraction audit records per-document page/row/value counts; Coverage shows missingness per field. These are audit aids, not proof of semantic correctness.
 
 ## Review and limitations
-All 20 PDFs use a common three-column grid; five partner documents span two pages. Table geometry preserves wrapped cells. The pipeline is not a general-purpose parser: scanned pages, borderless tables, merged cells, multiple products per table, different headings or reordered title blocks may fail. It does not normalize narrative-only specs (e.g. IGX Orin 700 power), infer missing partner device types, or reconcile claims across documents. Blox has no structured RAM value; storage must not be substituted. EOL is explicitly listed for TX2, NRU-120S and reComputer J2012. Unknown lifecycle is not proof of active status. Some performance bases are absent; compare listed figures with caution. A future schema should separate common product identity from typed module/system sub-tables, add explicit precision/sparsity and mode metadata, and distinguish not applicable from not provided. A production LLM could propose mappings for novel labels and extract narrative qualifiers with evidence, subject to deterministic validation and human approval; it is intentionally excluded here.
+All 20 PDFs use a common three-column grid; five partner documents span two pages. Table geometry preserves wrapped cells. The pipeline is not a general-purpose parser: scanned pages, borderless tables, merged cells, multiple products per table, different headings or reordered title blocks may fail. Targeted narrative rules extract conditional power, lifecycle horizon, ECC, part number, CPU architecture, PCIe generation, and selected performance and dimensional qualifiers. IGX Orin 700 power is scoped to operation without a dGPU. Other narrative details remain in Description. The pipeline leaves unlisted device types blank and does not reconcile claims across documents. Blox has no structured RAM value; storage must not be substituted. EOL is explicitly listed for TX2, NRU-120S and reComputer J2012. Unknown lifecycle is not proof of active status. Some performance bases are absent; compare listed figures with caution. A future schema should separate common product identity from typed module/system sub-tables, add explicit precision/sparsity and mode metadata, and distinguish not applicable from not provided. A production LLM could propose mappings for novel labels and extract narrative qualifiers with evidence, subject to deterministic validation and human approval; it is intentionally excluded here.
 
-## Agent demo
-Open ChatGPT with data analysis, attach catalog.xlsx and paste agent_prompt.md. Ask the five questions in demo_queries.md; recorded answers were generated by ChatGPT using the extracted data during preparation. The hosted agent is not deployed; this setup is reproducible in a normal chat. Verify the answers live before the Loom. No API credentials are required for the pipeline.
+## Primary AI demo in native ChatGPT
+1. Open a fresh ChatGPT conversation with file upload and data analysis available.
+2. Upload the generated `catalog.xlsx`. Paste `agent_prompt.md` as the conversation instructions.
+3. Ask the five customer questions in the [branded Demo Pack](Rapidflare_NVIDIA_Marketplace_Demo_Pack.pdf). Confirm the model used the workbook and check the PDF filenames, pages, and qualifications before recording. Earlier reference examples remain in [demo_queries.md](demo_queries.md).
+
+This is the AI demonstration environment. It uses native ChatGPT conversation features and requires no project API key, model installation, or browser integration.
+
+The Demo Pack contains edited, verified answers from the native ChatGPT demonstration and embeds the workbook. Use the README in this repository for the current run instructions; the PDF appendix is a snapshot. Use the same workbook revision in the repository and Demo Pack when replaying the questions.
 
 ## Scaling
 Hash and version incoming PDFs, classify layouts, run template adapters in parallel, validate units and plausible ranges, queue exceptions for human review, track revisions and publish only approved changes. Use a relational product/spec/evidence store rather than Excel at enterprise scale. Add regression fixtures for wrapped rows, missing values, variants and contradictory data; monitor extraction coverage and answer citation accuracy.
 
-## Browser frontend (new)
-The local frontend uses the existing catalog directly; no ingestion changes are required. From the project folder, install the updated requirements and start the server:
+## Optional local browser app
+This deterministic, rule-based assistant is separate from the native ChatGPT demo. It does not use an LLM or API key. The browser code handles rendering, catalog exploration and comparison; it delegates assistant questions to Python and does not contain a second answer engine. From the project folder, install the requirements and start the app:
 
 ```bash
 py -m pip install -r requirements.txt
 py app.py
 ```
 
-Open http://127.0.0.1:8501 in your browser if it does not open automatically. Keep the terminal running; Ctrl+C stops the server. Use `python3` instead of `py` on macOS/Linux. To use another workbook or port: `py app.py --catalog catalog.xlsx --port 8502`. After regenerating the workbook, restart the server. Run `py -m unittest -v test_frontend` for regression tests. The server binds to localhost only, not a public deployment.
+The server opens http://127.0.0.1:8501 in your browser. Keep the terminal running; press Ctrl+C to stop it. Use `python3` instead of `py` on macOS/Linux. To use another workbook or port, run `py app.py --catalog path/to/catalog.xlsx --port 8502`. Run `py -m unittest discover -v` to run the automated tests.
 
-- **Product assistant:** five live sample questions, free-text input, per-cell PDF/page and raw evidence, visible constraints and unknowns. Offline mode is a deterministic rule-based query interpreter, not an LLM or a general-purpose natural-language agent. It recognizes a limited vocabulary; review the applied filters and use the explorer/compare view for other questions. Offline questions are independent (no conversational context).
-- **Catalog explorer:** search by identity/family/manufacturer, filter platform/RAM/lifecycle, inspect all populated specifications and evidence.
-- **Compare products:** choose any two products; show overview or all populated fields side by side.
-- **Optional AI planner:** for broader natural language, set `OPENAI_API_KEY` in your terminal before starting the server and enable the checkbox in the UI. For Windows PowerShell: `$env:OPENAI_API_KEY = "your-key"`. Optional `$env:OPENAI_MODEL = "gpt-4.1-mini"` (default). On macOS/Linux use `export OPENAI_API_KEY=...`. The server sends the current question, up to three previous questions and the catalog schema (field and product names) to the API, not the workbook values. The model proposes a validated query plan; the server executes it against the workbook and attaches evidence. A plan can misinterpret user intent, so inspect the applied constraints. API usage may incur separate charges; ChatGPT subscriptions do not include API credits. Never commit credentials. This path requires network access and a valid API key. It was not tested live with credentials in this package.
-
-For the Loom, show the frontend running, ask the five demo questions from the suggested-question cards, open evidence, and compare the results against the original PDFs. The original demo pack and recorded ChatGPT answers remain unchanged and refer to the original ChatGPT workflow, which is still available. No source PDFs are bundled. The frontend shows filenames/pages/raw evidence, not the PDF file itself.
-
-## Deploy to Vercel
-The Vercel site is static: it serves `public/` directly and loads `public/catalog.json` in the browser, avoiding serverless runtime dependencies. The local `py app.py` server remains available for development. `py ingest.py` refreshes the workbook and static JSON together. Push the repository to GitHub and import it at [vercel.com/new](https://vercel.com/new); use the `public` output directory with no build command. The static deployment runs offline and does not use the optional AI planner.
+The assistant recognizes a limited query vocabulary; it is not a general-purpose conversational agent. For the required AI demonstration, use native ChatGPT with the workbook and `agent_prompt.md`. In the Loom, show the five tasks there and verify the cited PDF pages against the workbook evidence.

@@ -1,4 +1,6 @@
-# Recorded agent responses (ChatGPT, grounded in extracted catalog)
+# Historical catalog examples
+
+These earlier examples support regression testing. The five final questions and verified native ChatGPT responses are in the [Demo Pack](Rapidflare_NVIDIA_Marketplace_Demo_Pack.pdf).
 
 ## 1. Specification lookup
 **Question:** What memory and AI performance does Jetson Orin NX 16GB offer in base and Super modes?

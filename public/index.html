@@ -1,1 +1,102 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Rapidflare | NVIDIA Product Intelligence</title><link rel="stylesheet" href="/style.css"></head><body><aside class="sidebar"><div class="brand"><span class="logo">R<span>.</span></span><div>rapidflare<small>PRE-SALES ENGINEERING</small></div></div><div class="navlabel">WORKSPACE</div><nav><button class="nav active" data-tab="assistant">✦ &nbsp; Product assistant</button><button class="nav" data-tab="explore">▤ &nbsp; Catalog explorer</button><button class="nav" data-tab="compare">⇄ &nbsp; Compare products</button></nav><div class="navlabel">DATA SOURCE</div><div class="dataset"><span class="dot"></span><b>NVIDIA Marketplace</b><small>catalog.xlsx · Local dataset</small><div id="sideCount">Connecting…</div></div><div class="bottom">DEMO ENVIRONMENT<br><span>Static datasheet data<br>Not a live inventory system</span></div></aside><main><header><div><span class="eyebrow">PRODUCT INTELLIGENCE / DEMO</span><h1>NVIDIA Marketplace</h1></div><div class="status" id="status">Connecting…</div></header><div class="stats" id="stats"></div><section id="assistant" class="panel"><div class="sectionhead"><div><h2>Product assistant</h2><p>Ask a technical question and trace each specification to its datasheet.</p></div><button id="clear" class="secondary">New conversation</button></div><div class="chatbox"><div id="messages"><div class="welcome" id="welcome"><div class="spark">✦</div><h2>How can I help you design in?</h2><p>Find the right product, compare hardware, and verify requirements with evidence from the supplied catalog.</p><div class="prompts" id="prompts"></div></div></div><div class="composer"><form id="askForm"><label class="sr" for="question">Ask a product question</label><textarea id="question" rows="2" maxlength="2000" placeholder="Ask about memory, AI performance, power, compatibility…" required></textarea><button class="primary" id="send" type="submit">Ask ↗</button></form><div class="composerfoot"><label><input type="checkbox" id="ai" disabled> AI query planner <span id="aiHint">(optional)</span></label><span>Answers use supplied catalog only · Unknown ≠ zero</span></div></div></div></section><section id="explore" class="panel hidden"><div class="sectionhead"><div><h2>Catalog explorer</h2><p>Filter documented specifications. Select any product to inspect all fields and sources.</p></div></div><div class="filters"><label>Search products<input id="search" placeholder="Name, family, manufacturer…"></label><label>Platform<select id="platform"><option value="">All platforms</option></select></label><label>Min RAM (GB)<input id="ram" type="number" min="0" placeholder="Any"></label><label>Lifecycle<select id="life"><option value="">Any status</option><option>EOL</option><option>Active</option><option value="unknown">Not listed</option></select></label></div><div id="exploreCount" class="muted"></div><div id="productGrid" class="products"></div><div id="detail"></div></section><section id="compare" class="panel hidden"><div class="sectionhead"><div><h2>Compare products</h2><p>Inspect mode-specific performance and power without conflating units.</p></div></div><div class="filters comparefilters"><label>Product A<select id="compareA"></select></label><label>Product B<select id="compareB"></select></label><label class="checklabel"><input id="allFields" type="checkbox"> Show all populated fields</label></div><div id="compareResult"></div></section><footer>Rapidflare pre-sales prototype <span>·</span> NVIDIA and partner names are used for demonstration; no affiliation implied.</footer></main><script src="/app.js"></script></body></html>
+﻿<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>NVIDIA Marketplace — Product Assistant</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <header class="masthead">
+        <div class="shell masthead-inner">
+            <div class="brand" aria-label="Rapidflare" role="img">
+                <svg viewBox="0 0 42 36" width="34" height="29" aria-hidden="true">
+                    <path fill="#cc61ff" d="M0 8h10l12 27z"/>
+                    <path fill="#e054df" d="m6 0 16 17v18z"/>
+                    <path fill="#8450ff" d="m12 0 11 15 9-14-10 34z"/>
+                    <path fill="#00b4df" d="m23 15 14-15-2 9-13 26z"/>
+                    <path fill="#14c9e7" d="M30 8h12L22 35z"/>
+                    <path fill="#1499e2" d="m10 8 12 9 8-9-8 27z"/>
+                </svg>
+                <span>Rapidflare</span>
+            </div>
+            <div class="heading">
+                <p class="marketplace-label">NVIDIA Marketplace</p>
+                <h1>Product Assistant</h1>
+                <p>Ask technical questions about products in the supplied catalog.</p>
+            </div>
+            <div class="connection">
+                <div class="status" id="status">Connecting…</div>
+                <div id="sideCount"></div>
+            </div>
+        </div>
+        <nav class="shell workspace-nav" aria-label="Workspace">
+            <button class="nav active" data-tab="assistant">Product Assistant</button>
+            <button class="nav" data-tab="explore">Catalog Explorer</button>
+            <button class="nav" data-tab="compare">Compare Products</button>
+        </nav>
+    </header>
+
+    <main class="shell workspace">
+        <div id="stats" hidden></div>
+        <section id="assistant" class="panel" aria-label="Product assistant">
+            <div class="chatbox">
+                <div class="chat-toolbar">
+                    <h2>Conversation</h2>
+                    <button id="clear" class="secondary">New conversation</button>
+                </div>
+                <div id="messages">
+                    <div class="welcome" id="welcome">
+                        <div class="spark" aria-hidden="true">✦</div>
+                        <h2>What would you like to know?</h2>
+                        <p>Try a sample question or ask about a product below.</p>
+                        <div class="prompts" id="prompts"></div>
+                    </div>
+                </div>
+                <div class="composer">
+                    <form id="askForm">
+                        <label class="sr" for="question">Ask a product question</label>
+                        <textarea id="question" rows="2" maxlength="2000" placeholder="Ask about memory, AI performance, power, or compatibility…" required></textarea>
+                        <button class="primary" id="send" type="submit">Send <span aria-hidden="true">↗</span></button>
+                    </form>
+                    <div class="composerfoot">
+                        <span>Answers use the supplied catalog. Missing values are unknown.</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section id="explore" class="panel hidden">
+            <div class="sectionhead">
+                <h2>Catalog explorer</h2>
+                <p>Filter products and open their specifications and sources.</p>
+            </div>
+            <div class="filters">
+                <label>Search products<input id="search" placeholder="Name, family, manufacturer…"></label>
+                <label>Platform<select id="platform"><option value="">All platforms</option></select></label>
+                <label>Min RAM (GB)<input id="ram" type="number" min="0" placeholder="Any"></label>
+                <label>Lifecycle<select id="life"><option value="">Any status</option><option>EOL</option><option>Active</option><option value="unknown">Not listed</option></select></label>
+            </div>
+            <div id="exploreCount" class="muted"></div>
+            <div id="productGrid" class="products"></div>
+            <div id="detail"></div>
+        </section>
+
+        <section id="compare" class="panel hidden">
+            <div class="sectionhead">
+                <h2>Compare products</h2>
+                <p>Review specifications side by side, with separate values for each operating mode.</p>
+            </div>
+            <div class="filters comparefilters">
+                <label>Product A<select id="compareA"></select></label>
+                <label>Product B<select id="compareB"></select></label>
+                <label class="checklabel"><input type="checkbox" id="allFields"> Show all populated fields</label>
+            </div>
+            <div id="compareResult"></div>
+        </section>
+
+        <footer>NVIDIA and partner names are used for demonstration purposes. No affiliation is implied.</footer>
+    </main>
+    <script src="/app.js"></script>
+</body>
+</html>

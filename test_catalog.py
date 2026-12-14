@@ -12,8 +12,8 @@ assert len(products) - 1 == 20
 print("PASS: All 20 products extracted")
 
 # Test 2: Source count
-assert len(sources) - 1 == 529
-print("PASS: 529 source records available")
+assert len(sources) - 1 == 548
+print("PASS: 548 source records available")
 
 # Test 3: Extracted table rows
 assert sum(row[3] for row in audit[1:]) == 466
